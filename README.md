@@ -11,11 +11,16 @@ DocuWorks でしていた次の手作業を、まとめて自動で行います�
 
 ## 使い方
 
-次の 2 つの形で使えます。どちらもインストールは要りません。
+次の 3 つの形で使えます。どれもインストールは要りません。
+[リリース](https://github.com/yamamotowt08/a3-mihiraki-tool/releases/latest) の `A3MihirakiTool.zip` を展開すると、1 と 2 が入っています。
 
-- **アプリ版（EXE）**：`A3見開き作成ツール.exe` 1 つで動きます。**Word（.docx・.doc）と DocuWorks（.xdw）のファイルをそのまま入れられます**（パソコンの Word・DocuWorks を裏で動かして PDF にしてから読み込みます）。
-  [リリース](https://github.com/yamamotowt08/a3-mihiraki-tool/releases/latest) の `A3MihirakiTool.zip` を展開して使います。
-- **HTML 版**：Google Chrome か Microsoft Edge で **https://yamamotowt08.github.io/a3-mihiraki-tool/** を開きます。こちらは PDF だけを入れられます（Word は「名前を付けて保存 → PDF」で PDF にしてから）。
+1. **ブラウザ版（`A3見開き作成ツール.html`）— 大勢で使うならこれ**
+   ダブルクリックすると Edge か Chrome で開きます。必要な部品はすべてこのファイルの中に入っているので、**インターネットにつながなくても動きます**。
+   プログラム（EXE）ではないので会社のセキュリティに止められにくく、共有フォルダに 1 つ置けば、何人が同時に開いても大丈夫です。
+   入れられるのは PDF だけです（Word は F12 →「ファイルの種類」で PDF を選んで保存してから）。
+2. **アプリ版（`A3見開き作成ツール.exe`）**：**Word（.docx・.doc）と DocuWorks（.xdw）のファイルをそのまま入れられます**（パソコンの Word・DocuWorks を裏で動かして PDF にしてから読み込みます）。
+   作った人の署名がない EXE なので、会社のパソコンでは止められることがあります。止められたら 1 を使ってください。
+3. **公開ページ**：**https://yamamotowt08.github.io/a3-mihiraki-tool/** を開きます。中身は 1 と同じです。
 
 1. ファイルをツールにドラッグします（複数入れると、ファイル名の順につなげます）
 2. 仕上がりを確認して「PDF で保存」を押し、保存先を選びます
@@ -31,10 +36,10 @@ DocuWorks でしていた次の手作業を、まとめて自動で行います�
 
 ## 直すとき
 
-元は `A3見開き作成ツール.html`（部品は cdnjs から読み込む）です。直したら次のコマンドで、アプリ版（`dist/`）と公開ページ用の `index.html` を作り直します（.NET SDK が必要）。
+元は `A3見開き作成ツール.html`（部品は cdnjs から読み込む）です。直したら次のコマンドで、ブラウザ版・アプリ版（`dist/`）と公開ページ用の `index.html` を作り直します（.NET SDK が必要）。
 
 ```
 python3 build_app.py
 ```
 
-アプリ版の中のツールは、`vendor/` の部品（pdf-lib 1.17.1・MIT、PDF.js 3.11.174・Apache-2.0）を HTML の中に入れたものです。
+ブラウザ版・アプリ版・公開ページのツールは、`vendor/` の部品（pdf-lib 1.17.1・MIT、PDF.js 3.11.174・Apache-2.0）を HTML の中に入れたものです。

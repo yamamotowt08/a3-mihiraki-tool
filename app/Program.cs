@@ -92,7 +92,7 @@ namespace A3MihirakiTool
         const string RuntimeUrl = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
         readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
-        string convDir;
+        string convDir, convName;
 
         public MainForm()
         {
@@ -112,12 +112,18 @@ namespace A3MihirakiTool
                 string appDir = Path.Combine(Program.LocalDir, "app");
                 Directory.CreateDirectory(appDir);
                 // ツール本体は EXE の中に入っている。毎回取り出し直して、EXE と同じ版を使う
+                // （同じ人がもう 1 つ開いていて消せないときは、そのまま使う。中身の大きさが違えば取り出し直す）
                 string target = Path.Combine(appDir, ToolName);
-                if (File.Exists(target)) File.Delete(target);
+                try { if (File.Exists(target)) File.Delete(target); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 Program.ExtractResource("tool.html", target);
-                // Word・DocuWorks から作った PDF の置き場所（前回の分は消す）
-                convDir = Path.Combine(appDir, "conv");
-                try { if (Directory.Exists(convDir)) Directory.Delete(convDir, true); } catch { /* 消せなくても続ける */ }
+                // Word・DocuWorks から作った PDF の置き場所。開いている画面ごとに分けて、ほかの画面の分を消さないようにする。
+                // 前の日より古い分（閉じた画面の残り）だけ片付ける
+                string convRoot = Path.Combine(appDir, "conv");
+                Directory.CreateDirectory(convRoot);
+                foreach (string old in Directory.GetDirectories(convRoot))
+                    try { if (Directory.GetLastWriteTime(old) < DateTime.Now.AddDays(-1)) Directory.Delete(old, true); } catch { /* 消せなくても続ける */ }
+                convName = Guid.NewGuid().ToString("N");
+                convDir = Path.Combine(convRoot, convName);
                 Directory.CreateDirectory(convDir);
 
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.LocalDir, "WebView2"));
@@ -179,7 +185,7 @@ namespace A3MihirakiTool
             RunSta(() => Converter.ToPdf(src, pdf)).ContinueWith(t =>
             {
                 string err = t.Exception?.GetBaseException().Message;
-                BeginInvoke((Action)(() => Reply(core, id, err == null ? "https://" + Host + "/conv/" + id + ".pdf" : null, err)));
+                BeginInvoke((Action)(() => Reply(core, id, err == null ? "https://" + Host + "/conv/" + convName + "/" + id + ".pdf" : null, err)));
             });
         }
 

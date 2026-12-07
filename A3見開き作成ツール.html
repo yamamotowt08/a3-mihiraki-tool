@@ -345,6 +345,12 @@ async function convertInApp(f) {
   const url = await new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
     APP.postMessageWithAdditionalObjects(JSON.stringify({ type: 'convert', id }), [f]);
+    // Word・DocuWorks が裏で止まって返事をしないときは、5 分で打ち切る
+    setTimeout(() => {
+      if (!waiting.has(id)) return;
+      waiting.delete(id);
+      reject(new Error('5 分たっても変換が終わりませんでした。Word や DocuWorks の画面が出ていたら閉じて、ツールを開き直してください'));
+    }, 5 * 60 * 1000);
   });
   const res = await fetch(url);
   if (!res.ok) throw new Error('変換した PDF を読めませんでした');

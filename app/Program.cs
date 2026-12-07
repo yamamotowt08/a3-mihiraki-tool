@@ -26,10 +26,11 @@ namespace A3MihirakiTool
         [STAThread]
         static void Main()
         {
-            try { LibDir = ExtractLibraries(); }
+            try { LibDir = Retry(ExtractLibraries); }
             catch (Exception ex)
             {
-                MessageBox.Show("起動の準備ができませんでした。\n\n" + ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Log("起動の準備に失敗: " + ex);
+                OfferBrowser(null, "起動の準備ができませんでした（" + ex.Message + "）。");
                 return;
             }
             // EXE の横に WebView2 の DLL がないときは、取り出した DLL を使う
@@ -62,6 +63,56 @@ namespace A3MihirakiTool
             return dir;
         }
 
+        // 何が起きたかを、各自のパソコンの記録ファイル（%LOCALAPPDATA%\A3MihirakiTool\log.txt）に残す
+        internal static void Log(string msg)
+        {
+            try
+            {
+                Directory.CreateDirectory(LocalDir);
+                string path = Path.Combine(LocalDir, "log.txt");
+                if (File.Exists(path) && new FileInfo(path).Length > 1024 * 1024) File.Delete(path); // 大きくなりすぎたら消す
+                File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" +
+                    Assembly.GetExecutingAssembly().GetName().Version + "] " + msg + Environment.NewLine);
+            }
+            catch { /* 記録できなくても続ける */ }
+        }
+
+        // ファイルが一瞬さわれないとき（ウイルス対策ソフトが調べている最中など）は、少し待って 3 回までやり直す
+        internal static T Retry<T>(Func<T> action)
+        {
+            for (int i = 1; ; i++)
+            {
+                try { return action(); }
+                catch (Exception ex) when (i < 3 && (ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    Log("やり直し " + i + ": " + ex.Message);
+                    Thread.Sleep(700 * i);
+                }
+            }
+        }
+
+        // アプリで開けないときの逃げ道：中に入っているツール（HTML）を、ふだんのブラウザで開く
+        internal static void OfferBrowser(IWin32Window owner, string why)
+        {
+            if (MessageBox.Show(owner, why + "\n\nかわりに、ブラウザ（Edge など）でツールを開きますか？\n" +
+                    "（ブラウザで入れられるのは PDF だけです。Word は F12 →「ファイルの種類」で PDF を選んで保存してから入れてください）",
+                    Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            foreach (string dir in new[] { Path.Combine(LocalDir, "browser"), Path.Combine(Path.GetTempPath(), "A3MihirakiTool") })
+            {
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    string path = Path.Combine(dir, "A3見開き作成ツール.html");
+                    Retry(() => { ExtractResource("tool.html", path); return true; });
+                    Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    return;
+                }
+                catch (Exception ex) { Log("ブラウザで開けなかった（" + dir + "）: " + ex); }
+            }
+            MessageBox.Show(owner, "ブラウザでも開けませんでした。共有フォルダにある「A3見開き作成ツール.html」を開いてください。",
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
         internal static void ExtractResource(string name, string path)
         {
             using (Stream src = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
@@ -91,8 +142,9 @@ namespace A3MihirakiTool
         const string ToolName = "A3見開き作成ツール.html";
         const string RuntimeUrl = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
-        readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        WebView2 web = new WebView2 { Dock = DockStyle.Fill };
         string convDir, convName;
+        int restarts; // 落ちて作り直した回数（何度も落ちるときは、ブラウザで開く方をすすめる）
 
         public MainForm()
         {
@@ -115,7 +167,7 @@ namespace A3MihirakiTool
                 // （同じ人がもう 1 つ開いていて消せないときは、そのまま使う。中身の大きさが違えば取り出し直す）
                 string target = Path.Combine(appDir, ToolName);
                 try { if (File.Exists(target)) File.Delete(target); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                Program.ExtractResource("tool.html", target);
+                Program.Retry(() => { Program.ExtractResource("tool.html", target); return true; });
                 // Word・DocuWorks から作った PDF の置き場所。開いている画面ごとに分けて、ほかの画面の分を消さないようにする。
                 // 前の日より古い分（閉じた画面の残り）だけ片付ける
                 string convRoot = Path.Combine(appDir, "conv");
@@ -126,8 +178,7 @@ namespace A3MihirakiTool
                 convDir = Path.Combine(convRoot, convName);
                 Directory.CreateDirectory(convDir);
 
-                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.LocalDir, "WebView2"));
-                await web.EnsureCoreWebView2Async(env);
+                await StartWebViewAsync();
                 CoreWebView2 core = web.CoreWebView2;
                 core.SetVirtualHostNameToFolderMapping(Host, appDir, CoreWebView2HostResourceAccessKind.Allow);
 
@@ -144,23 +195,94 @@ namespace A3MihirakiTool
                 };
                 core.DocumentTitleChanged += (s, e) => Text = string.IsNullOrEmpty(core.DocumentTitle) ? Program.Title : core.DocumentTitle;
                 core.WebMessageReceived += (s, e) => OnWebMessage(core, e);
+                core.ProcessFailed += (s, e) => OnProcessFailed(core, e);
 
                 core.Navigate("https://" + Host + "/" + Uri.EscapeDataString(ToolName));
             }
             catch (WebView2RuntimeNotFoundException)
             {
-                if (MessageBox.Show(this,
-                        "このパソコンには、アプリが使う「Microsoft Edge WebView2 ランタイム」が入っていません。\n\n" +
-                        "ダウンロードのページを開きますか？（入れるには、パソコン管理担当の許可が必要なことがあります）",
-                        Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-                    OpenInBrowser(RuntimeUrl);
+                Program.Log("WebView2 ランタイムがない");
+                Hide();
+                Program.OfferBrowser(null, "このパソコンには、アプリが使う「Microsoft Edge WebView2 ランタイム」が入っていません。\n" +
+                    "（入れるには、パソコン管理担当の許可が必要なことがあります：" + RuntimeUrl + "）");
                 Close();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "起動できませんでした。\n\n" + ex.Message, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Program.Log("起動に失敗: " + ex);
+                Hide();
+                Program.OfferBrowser(null, "アプリを開けませんでした（" + ex.Message + "）。");
                 Close();
             }
+        }
+
+        // Edge の部品（WebView2）を動かす。作業用のフォルダが、前に落ちた画面に使われたままだったり壊れていたりして
+        // 動かないときは、新しいフォルダでもう一度やる
+        async Task StartWebViewAsync()
+        {
+            string[] folders = { Path.Combine(Program.LocalDir, "WebView2"), Path.Combine(Program.LocalDir, "WebView2-" + Guid.NewGuid().ToString("N")) };
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    var env = await CoreWebView2Environment.CreateAsync(null, folders[i]);
+                    await web.EnsureCoreWebView2Async(env);
+                    if (i > 0) CleanOldWebViewFolders(folders[i]);
+                    return;
+                }
+                catch (WebView2RuntimeNotFoundException) { throw; }
+                catch (Exception ex) when (i + 1 < folders.Length)
+                {
+                    Program.Log("WebView2 の起動に失敗（" + folders[i] + "）: " + ex.Message);
+                    NewWebView(); // 一度失敗した部品は使い直せないので、作り直す
+                }
+            }
+        }
+
+        // 予備の作業用フォルダは、いま使っている 1 つと、ふだんのものを残して片付ける
+        static void CleanOldWebViewFolders(string keep)
+        {
+            try
+            {
+                foreach (string dir in Directory.GetDirectories(Program.LocalDir, "WebView2-*"))
+                    if (!string.Equals(dir, keep, StringComparison.OrdinalIgnoreCase) && Directory.GetLastWriteTime(dir) < DateTime.Now.AddDays(-1))
+                        try { Directory.Delete(dir, true); } catch { /* 使用中なら残す */ }
+            }
+            catch { /* 片付けられなくても続ける */ }
+        }
+
+        void NewWebView()
+        {
+            Controls.Remove(web);
+            try { web.Dispose(); } catch { /* 続ける */ }
+            web = new WebView2 { Dock = DockStyle.Fill };
+            Controls.Add(web);
+        }
+
+        // 開いている途中で Edge の部品が落ちたとき：画面の部分だけなら読み込み直し、全体なら作り直す
+        void OnProcessFailed(CoreWebView2 core, CoreWebView2ProcessFailedEventArgs e)
+        {
+            Program.Log("部品が止まった: " + e.ProcessFailedKind + " " + e.Reason);
+            var kind = e.ProcessFailedKind;
+            BeginInvoke((Action)(async () =>
+            {
+                if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited || kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                {
+                    MessageBox.Show(this, "画面が止まったので、読み込み直します。\n入れていたファイルは、もう一度入れてください。",
+                        Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    try { core.Reload(); return; } catch (Exception ex) { Program.Log("読み込み直しに失敗: " + ex.Message); }
+                }
+                else if (kind != CoreWebView2ProcessFailedKind.BrowserProcessExited) return; // ほかの部品（GPU など）は、自動で立ち直る
+                if (++restarts > 2)
+                {
+                    Hide();
+                    Program.OfferBrowser(null, "アプリの画面が何度も止まりました。");
+                    Close();
+                    return;
+                }
+                NewWebView();
+                await StartAsync();
+            }));
         }
 
         // ツールからの頼みごと：入れたファイル（Word・DocuWorks）を PDF にする。
@@ -185,6 +307,7 @@ namespace A3MihirakiTool
             RunSta(() => Converter.ToPdf(src, pdf)).ContinueWith(t =>
             {
                 string err = t.Exception?.GetBaseException().Message;
+                if (err != null) Program.Log("変換に失敗（" + Path.GetFileName(src) + "）: " + t.Exception.GetBaseException());
                 BeginInvoke((Action)(() => Reply(core, id, err == null ? "https://" + Host + "/conv/" + convName + "/" + id + ".pdf" : null, err)));
             });
         }

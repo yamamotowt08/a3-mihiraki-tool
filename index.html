@@ -181,6 +181,7 @@
   .pg label.check { font-size: 12px; padding: 0; gap: 5px; color: var(--muted); align-self: flex-start; }
   .pnrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: -2px 0 12px; padding: 8px 12px;
     background: var(--sheet-bg); border-radius: 8px; }
+  .pnrow[hidden] { display: none; }
   .pnrow label.check { padding: 0; align-self: center; }
   .pnrow .pnmode { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); max-width: 100%; }
   .pnrow .pnmode[hidden] { display: none; }
@@ -201,6 +202,7 @@
   .sheet { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
   .sheet .box { width: 100%; aspect-ratio: 420 / 297; display: flex; align-items: center; justify-content: center; background: var(--sheet-bg); border-radius: 4px; }
   .sheet canvas { max-width: 100%; max-height: 100%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .sheet label.check { align-self: center; padding: 0; gap: 6px; font-size: 13px; }
   .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
   .err { color: var(--err); }
   @media (max-width: 760px) {
@@ -295,14 +297,6 @@
 
   <section class="panel">
     <p class="step">3. ページの確認 <span class="muted">— A3 のページは色付き。ページごとに扱いを変えたり、「白紙を 前に・後ろに」で白紙を差し込んだりできます</span></p>
-    <div class="pnrow">
-      <label class="check"><input type="checkbox" id="numBlank" checked> 空白ページ（白紙だけの A3）にもページ番号を振る</label>
-      <label id="numBlankModeBox" class="pnmode" hidden><span>空白ページは</span><select id="numBlankMode">
-        <option value="skip">数えない（番号を詰める）</option>
-        <option value="keep">数える（番号だけ消す）</option>
-      </select></label>
-      <span id="blankInfo" class="muted"></span>
-    </div>
     <div id="pages" class="pages"><div class="empty">PDF を入れると、ここにページが並びます。</div></div>
   </section>
 
@@ -310,6 +304,14 @@
     <div class="outhead">
       <p class="step">4. 仕上がり <span id="outInfo" class="muted"></span></p>
       <button id="save" class="primary" type="button" disabled>PDF で保存</button>
+    </div>
+    <div id="numRow" class="pnrow">
+      <span>ページ番号は全部の用紙に振ります。振らない用紙は、下の「ページ番号を振る」のチェックを外してください。</span>
+      <label id="numOffBox" class="pnmode" hidden><span>番号を振らない用紙は</span><select id="numOffMode">
+        <option value="skip">数えない（番号を詰める）</option>
+        <option value="keep">数える（番号だけ消す）</option>
+      </select></label>
+      <span id="numOffInfo" class="muted"></span>
     </div>
     <div id="sheets" class="sheets"><div class="empty">PDF を入れると、ここに A3 の仕上がりが並びます。</div></div>
     <p class="hint" id="outHint">保存した PDF は、DocuWorks Desk にドラッグすればそのまま DocuWorks 文書にできます。</p>
@@ -641,32 +643,41 @@ function layout() {
 
 function updateWhere() {
   const sheets = layout();
+  const numOn = !!$('numFmt').value.trim();
   for (const p of pages) p.where = p.skip ? '使わない' : '';
   sheets.forEach((s, i) => {
-    if (s.type === 'full') s.page.where = `${i + 1} 枚目（${s.page.blank ? 'A3 の白紙' : 'A3 原寸'}）`;
+    const off = numOn && sheetOff(s) ? '・番号なし' : '';
+    if (s.type === 'full') s.page.where = `${i + 1} 枚目（${s.page.blank ? 'A3 の白紙' : 'A3 原寸'}）${off}`;
     else {
-      s.left.where = `${i + 1} 枚目・左`;
-      if (s.right) s.right.where = `${i + 1} 枚目・右`;
+      s.left.where = `${i + 1} 枚目・左${off}`;
+      if (s.right) s.right.where = `${i + 1} 枚目・右${off}`;
     }
   });
   for (const p of pages) if (p.el) p.el.querySelector('.where').textContent = '→ ' + p.where;
   showLabelWhere(sheets.length);
-  const nb = sheets.filter(isBlankSheet).length;
-  $('blankInfo').textContent = !sheets.length ? '' : nb ? `いまは空白ページが ${nb} 枚あります` : 'いまは空白ページはありません';
+  const offs = [];
+  sheets.forEach((s, i) => { if (sheetOff(s)) offs.push(i + 1); });
+  $('numRow').hidden = !numOn;
+  $('numOffBox').hidden = !offs.length;
+  $('numOffInfo').textContent = offs.length ? `いまは ${rangesText(offs)} 枚目に振りません` : '';
   return sheets;
 }
 
-/* ---------- 空白ページのページ番号 ---------- */
 // 白紙（差し込んだ白紙・中身のないページ）だけでできた用紙を「空白ページ」とする
 const isBlankPage = p => p.blank || p.empty;
 const isBlankSheet = s => s.type === 'full' ? isBlankPage(s.page) : isBlankPage(s.left) && (!s.right || isBlankPage(s.right));
 
+/* ---------- ページ番号を振らない用紙 ---------- */
+// 「4. 仕上がり」でチェックを外した用紙は、そこに並ぶページに印（noNum）を付けて覚えておく
+const sheetPages = s => s.type === 'full' ? [s.page] : [s.left, s.right].filter(Boolean);
+const sheetOff = s => sheetPages(s).some(p => p.noNum);
+
 // 用紙ごとのページ番号（番号を振らない用紙は null）
 function sheetNumbers(sheets) {
-  const all = $('numBlank').checked, keep = $('numBlankMode').value === 'keep';
+  const keep = $('numOffMode').value === 'keep';
   let n = Math.round(num('numStart', 1));
   return sheets.map(s => {
-    if (!all && isBlankSheet(s)) { if (keep) n++; return null; }
+    if (sheetOff(s)) { if (keep) n++; return null; }
     return n++;
   });
 }
@@ -738,8 +749,7 @@ document.querySelectorAll('.grid input, .grid select').forEach(el => {
   if (el.id === 'a3All') return;
   el.addEventListener('input', () => scheduleBuild());
 });
-$('numBlank').onchange = () => { $('numBlankModeBox').hidden = $('numBlank').checked; scheduleBuild(); };
-$('numBlankMode').onchange = () => scheduleBuild();
+$('numOffMode').onchange = () => scheduleBuild();
 document.querySelectorAll('.pickrow .quick').forEach(b => b.onclick = () => {
   $('labelSheets').value = b.dataset.v;
   scheduleBuild();
@@ -904,6 +914,15 @@ async function renderPreview(bytes, seq, sheets) {
     const no = !fmt ? '' : s.no === null ? '（番号なし）' : '（' + fmt.replace(/#/g, String(s.no)) + '）';
     cap.textContent = `${i} 枚目${no}・${what}${s.label ? '・資料名あり' : ''}`;
     cell.append(box, cap);
+    if (fmt) {
+      const lb = document.createElement('label');
+      lb.className = 'check';
+      lb.innerHTML = '<input type="checkbox"> ページ番号を振る';
+      const cb = lb.firstChild;
+      cb.checked = s.no !== null;
+      cb.onchange = () => { for (const p of sheetPages(s)) p.noNum = !cb.checked; scheduleBuild(); };
+      cell.appendChild(lb);
+    }
     grid.appendChild(cell);
     if (i === 1 || i % 8 === 0) $('sheets').replaceWith(Object.assign(grid, { id: 'sheets' }));
   }

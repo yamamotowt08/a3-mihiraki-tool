@@ -235,7 +235,10 @@
   </section>
 
   <section class="panel">
-    <p class="step">3. ページの確認 <span class="muted">— A3 のページは色付き。ページをドラッグすると並べ替えられます。ページごとに扱いを変えたり、「白紙を 前に・後ろに」で白紙を差し込んだりもできます</span></p>
+    <div class="outhead">
+      <p class="step">3. ページの確認 <span class="muted">— A3 のページは色付き。ページをドラッグすると並べ替えられます。ページごとに扱いを変えたり、「白紙を 前に・後ろに」で白紙を差し込んだりもできます</span></p>
+      <button id="resetOrder" type="button" hidden>元の順に戻す</button>
+    </div>
     <div id="pages" class="pages"><div class="empty">PDF を入れると、ここにページが並びます。</div></div>
   </section>
 
@@ -400,7 +403,8 @@ async function addFiles(list) {
         const [ew, eh] = rot % 180 ? [h0, w0] : [w0, h0];
         const large = Math.max(ew, eh) / MM > LARGE_MM;
         const empty = !pg.node.Contents();          // 中身のない（真っ白な）ページ
-        pages.push({ fi, idx, w0, h0, rot, ew, eh, large, empty, mode: $('a3All').value, newSheet: idx === 0, skip: false });
+        // ns0 はそのページ自身の「新しい用紙の左から」（元の順に戻すときに使う）
+        pages.push({ fi, idx, w0, h0, rot, ew, eh, large, empty, mode: $('a3All').value, newSheet: idx === 0, ns0: idx === 0, skip: false });
       });
     } catch (err) {
       console.error(err);
@@ -441,7 +445,7 @@ function renderFiles() {
       renderFiles();
       $('pages').innerHTML = '<div class="empty">PDF を入れると、ここにページが並びます。</div>';
       $('sheets').innerHTML = '<div class="empty">PDF を入れると、ここに A3 の仕上がりが並びます。</div>';
-      $('outInfo').textContent = ''; $('save').disabled = true; setStatus(''); updateWhere();
+      $('outInfo').textContent = ''; $('save').disabled = true; $('resetOrder').hidden = true; setStatus(''); updateWhere();
     };
     box.appendChild(b);
   }
@@ -489,7 +493,7 @@ async function renderPageList() {
       <div class="ins">白紙を<button type="button" class="ib">前に</button><button type="button" class="ia">後ろに</button></div>`;
     const ns = el.querySelector('.ns');
     ns.checked = p.newSheet;
-    ns.onchange = () => { p.newSheet = ns.checked; scheduleBuild(); };
+    ns.onchange = () => { p.newSheet = p.ns0 = ns.checked; scheduleBuild(); };
     if (p.blank) {
       const bs = el.querySelector('.bsize');
       bs.value = p.size;
@@ -511,6 +515,8 @@ async function renderPageList() {
     p.el = el;
     box.appendChild(el);
   }
+  const org = originalOrder();
+  $('resetOrder').hidden = org.every((p, i) => p === pages[i]);   // 並べ替えたときだけ出す
   updateWhere();
   // サムネイルはあとから順に描く（途中で並べ直したら、古いほうはやめる）
   for (const [i, p] of pages.entries()) {
@@ -532,8 +538,10 @@ async function renderPageList() {
 
 /* ---------- 白紙の差し込み（DocuWorks の「白紙ページの挿入」と同じ） ---------- */
 // 前に入れるときは、そのページの「新しい用紙の左から」を白紙が引き継ぐ（白紙が用紙の左に来る）
+// anchor は差し込んだときのとなりのページ（元の順に戻すとき、白紙はそのページの前・後ろに戻す）
 function insertBlank(ref, after) {
-  const b = { fi: ref.fi, blank: true, rot: 0, mode: 'full', newSheet: false, skip: false };
+  const b = { fi: ref.fi, blank: true, rot: 0, mode: 'full', newSheet: false, ns0: false, skip: false,
+    anchor: ref.blank ? ref.anchor : ref, afterAnchor: ref.blank ? ref.afterAnchor : after };
   setBlankSize(b, 'a4');
   if (!after && ref.newSheet) { b.newSheet = true; ref.newSheet = false; }
   pages.splice(pages.indexOf(ref) + (after ? 1 : 0), 0, b);
@@ -609,6 +617,29 @@ function movePage(p, target, after) {
   renderPageList();
   scheduleBuild();
 }
+
+/* ---------- 元の順に戻す ---------- */
+// ページはファイル名の順・ファイルの中のページ順に。差し込んだ白紙は、差し込んだときのとなりのページの前・後ろに
+function originalOrder() {
+  const real = pages.filter(p => !p.blank).sort((a, b) => a.fi - b.fi || a.idx - b.idx);
+  const blanks = pages.filter(p => p.blank);
+  const out = [];
+  for (const p of real)
+    out.push(...blanks.filter(b => b.anchor === p && !b.afterAnchor), p, ...blanks.filter(b => b.anchor === p && b.afterAnchor));
+  return out.concat(blanks.filter(b => !real.includes(b.anchor)));
+}
+
+$('resetOrder').onclick = () => {
+  pages = originalOrder();
+  // 「新しい用紙の左から」も、それぞれのページ自身のものに戻す。前に白紙を差し込んだページは、その白紙が引き継ぐ
+  for (const p of pages) p.newSheet = !!p.ns0;
+  for (const p of pages) if (!p.blank && p.ns0) {
+    const b = pages.find(b => b.blank && b.anchor === p && !b.afterAnchor);
+    if (b) { b.newSheet = true; p.newSheet = false; }
+  }
+  renderPageList();
+  scheduleBuild();
+};
 
 async function renderToCanvas(pg, scale) {
   const vp = pg.getViewport({ scale });

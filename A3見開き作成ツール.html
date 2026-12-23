@@ -101,7 +101,8 @@
   button.big { font-size: 16px; padding: 10px 26px; }
   .drop-note { margin: 12px auto 0; max-width: 640px; font-size: 13px; color: var(--muted); }
   #files { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 14px; }
-  #files .f { background: var(--accent-soft); border-radius: 6px; padding: 3px 10px; }
+  #files .f { background: var(--accent-soft); border-radius: 6px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 8px; }
+  #files .f button { font-size: 12px; padding: 1px 8px; }
   .pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
   .pg { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
   .pg.large { border-color: var(--a3); background: var(--a3-soft); }
@@ -431,24 +432,55 @@ function applyNameDefaults(fileName) {
 function renderFiles() {
   const box = $('files');
   box.innerHTML = '';
-  files.forEach(f => {
+  files.forEach((f, fi) => {
     const s = document.createElement('span');
     s.className = 'f';
     s.textContent = `${f.name}（${f.from ? f.from + ' から変換・' : ''}${f.doc.getPageCount()} ページ）`;
+    if (files.length > 1) {                          // 2 つ以上のときは、ファイルごとに外せる
+      const x = document.createElement('button');
+      x.type = 'button'; x.textContent = '外す';
+      x.onclick = () => removeFile(fi);
+      s.appendChild(x);
+    }
     box.appendChild(s);
   });
   if (files.length) {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = 'やり直す（全部外す）';
-    b.onclick = () => {
-      files = []; pages = []; lastBytes = null; buildSeq++; listSeq++;
-      renderFiles();
-      $('pages').innerHTML = '<div class="empty">PDF を入れると、ここにページが並びます。</div>';
-      $('sheets').innerHTML = '<div class="empty">PDF を入れると、ここに A3 の仕上がりが並びます。</div>';
-      $('outInfo').textContent = ''; $('save').disabled = true; $('resetOrder').hidden = true; setStatus(''); updateWhere();
-    };
+    b.onclick = clearAll;
     box.appendChild(b);
   }
+}
+
+function clearAll() {
+  for (const f of files) f.js.destroy();
+  files = []; pages = []; lastBytes = null; buildSeq++; listSeq++;
+  clearTimeout(buildTimer);
+  renderFiles();
+  $('pages').innerHTML = '<div class="empty">PDF を入れると、ここにページが並びます。</div>';
+  $('sheets').innerHTML = '<div class="empty">PDF を入れると、ここに A3 の仕上がりが並びます。</div>';
+  $('outInfo').textContent = ''; $('save').disabled = true; $('resetOrder').hidden = true; setStatus(''); updateWhere();
+}
+
+// 1 つのファイルの読み込みを取り消す（そのファイルのページと、そこに差し込んだ白紙を外す）
+function removeFile(fi) {
+  if (files.length <= 1) { clearAll(); return; }
+  const gone = p => (p.blank ? p.anchor.fi : p.fi) === fi;
+  // 外したページにあった「新しい用紙の左から」は、次に残るページが引き継ぐ（白紙を外すときと同じ）
+  let carry = false;
+  for (const p of pages) {
+    if (gone(p)) carry = carry || p.newSheet;
+    else if (carry) { p.newSheet = true; carry = false; }
+  }
+  const wasDefault = fi === 0 && $('label').value === files[0].name.replace(/\.pdf$/i, '').trim();
+  pages = pages.filter(p => !gone(p));
+  files[fi].js.destroy();
+  files.splice(fi, 1);
+  for (const p of pages) if (p.fi > fi) p.fi--;      // 後ろのファイルの番号を詰める
+  if (wasDefault) applyNameDefaults(files[0].name);   // 資料名が 1 つ目のファイル名のままなら、新しい 1 つ目に合わせる
+  renderFiles();
+  renderPageList();
+  scheduleBuild(0);
 }
 
 function sizeName(p) {
@@ -531,7 +563,7 @@ async function renderPageList() {
       c.style.width = (c.width / scale * Math.min(130 / vp0.width, 112 / vp0.height)) + 'px';
       p.canvas = c;
       p.el.querySelector('.thumb').appendChild(c);
-    } catch (err) { console.error(err); }
+    } catch (err) { if (seq === listSeq) console.error(err); }   // 描いている途中でファイルを外したときは気にしない
   }
   if (seq === listSeq) setStatus(statusText());
 }
@@ -770,6 +802,7 @@ function statusText() {
 function scheduleBuild(delay = 450) {
   updateWhere();
   clearTimeout(buildTimer);
+  buildSeq++;                                       // 作りかけの PDF は古いので、途中でやめる
   lastBytes = null;
   $('save').disabled = !pages.length;
   buildTimer = setTimeout(build, delay);
@@ -912,6 +945,7 @@ async function build() {
     await renderPreview(bytes, seq, sheets);
     return bytes;
   } catch (err) {
+    if (seq !== buildSeq) return null;              // 途中でファイルを外したときなど（作り直しが待っている）
     console.error(err);
     setStatus('作れませんでした：' + err.message, true);
     return null;

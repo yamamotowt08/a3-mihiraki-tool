@@ -22,10 +22,20 @@ namespace A3MihirakiTool
         internal static readonly string LocalDir =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "A3MihirakiTool");
         internal static string LibDir;
+        // ツール本体（画面の HTML）は EXE の中に入れず、EXE と同じフォルダに置く。
+        // 画面を直しても EXE は変わらないので、ウイルス対策ソフトに一度登録してもらえば、そのまま使い続けられる
+        internal const string ToolName = "A3見開き作成ツール.html";
+        internal static readonly string ToolPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ToolName);
 
         [STAThread]
         static void Main()
         {
+            if (!File.Exists(ToolPath))
+            {
+                Log("ツール本体がない: " + ToolPath);
+                ShowNoTool(null);
+                return;
+            }
             try { LibDir = Retry(ExtractLibraries); }
             catch (Exception ex)
             {
@@ -91,26 +101,28 @@ namespace A3MihirakiTool
             }
         }
 
-        // アプリで開けないときの逃げ道：中に入っているツール（HTML）を、ふだんのブラウザで開く
+        internal static void ShowNoTool(IWin32Window owner)
+        {
+            MessageBox.Show(owner, "EXE と同じフォルダに「" + ToolName + "」がありません。\n\n" +
+                "ZIP の中の 2 つのファイル（A3見開き作成ツール.exe と " + ToolName + "）を、同じフォルダに置いてください。\n" +
+                "（ZIP を開いたまま EXE をダブルクリックしたときも、こうなります。先に ZIP を展開してください）",
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        // アプリで開けないときの逃げ道：EXE と同じフォルダのツール（HTML）を、ふだんのブラウザで開く
         internal static void OfferBrowser(IWin32Window owner, string why)
         {
             if (MessageBox.Show(owner, why + "\n\nかわりに、ブラウザ（Edge など）でツールを開きますか？\n" +
                     "（ブラウザで入れられるのは PDF だけです。Word は F12 →「ファイルの種類」で PDF を選んで保存してから入れてください）",
                     Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-            foreach (string dir in new[] { Path.Combine(LocalDir, "browser"), Path.Combine(Path.GetTempPath(), "A3MihirakiTool") })
+            if (!File.Exists(ToolPath)) { ShowNoTool(owner); return; }
+            try { Process.Start(new ProcessStartInfo(ToolPath) { UseShellExecute = true }); }
+            catch (Exception ex)
             {
-                try
-                {
-                    Directory.CreateDirectory(dir);
-                    string path = Path.Combine(dir, "A3見開き作成ツール.html");
-                    Retry(() => { ExtractResource("tool.html", path); return true; });
-                    Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-                    return;
-                }
-                catch (Exception ex) { Log("ブラウザで開けなかった（" + dir + "）: " + ex); }
+                Log("ブラウザで開けなかった: " + ex);
+                MessageBox.Show(owner, "ブラウザでも開けませんでした。EXE と同じフォルダにある「" + ToolName + "」をダブルクリックで開いてください。",
+                    Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            MessageBox.Show(owner, "ブラウザでも開けませんでした。共有フォルダにある「A3見開き作成ツール.html」を開いてください。",
-                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         internal static void ExtractResource(string name, string path)
@@ -139,7 +151,7 @@ namespace A3MihirakiTool
     sealed class MainForm : Form
     {
         const string Host = "a3-mihiraki-tool.local"; // アプリの中だけで使うアドレス
-        const string ToolName = "A3見開き作成ツール.html";
+        const string ToolName = Program.ToolName;
         const string RuntimeUrl = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
         WebView2 web = new WebView2 { Dock = DockStyle.Fill };
@@ -163,11 +175,15 @@ namespace A3MihirakiTool
             {
                 string appDir = Path.Combine(Program.LocalDir, "app");
                 Directory.CreateDirectory(appDir);
-                // ツール本体は EXE の中に入っている。毎回取り出し直して、EXE と同じ版を使う
-                // （同じ人がもう 1 つ開いていて消せないときは、そのまま使う。中身の大きさが違えば取り出し直す）
+                // ツール本体（EXE と同じフォルダの HTML）を作業用のフォルダに写して開く。毎回写し直して、いま置いてある版を使う
+                // （同じ人がもう 1 つ開いていて上書きできないときは、前に写したものをそのまま使う）
                 string target = Path.Combine(appDir, ToolName);
-                try { if (File.Exists(target)) File.Delete(target); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                Program.Retry(() => { Program.ExtractResource("tool.html", target); return true; });
+                if (!File.Exists(Program.ToolPath)) { Hide(); Program.ShowNoTool(null); Close(); return; }
+                try { Program.Retry(() => { File.Copy(Program.ToolPath, target, true); return true; }); }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && File.Exists(target))
+                {
+                    Program.Log("ツールを写せなかったので、前に写したものを使う: " + ex.Message);
+                }
                 // Word・DocuWorks から作った PDF の置き場所。開いている画面ごとに分けて、ほかの画面の分を消さないようにする。
                 // 前の日より古い分（閉じた画面の残り）だけ片付ける
                 string convRoot = Path.Combine(appDir, "conv");

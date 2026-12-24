@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
 """配るもの（ブラウザ版の HTML 1 つと、Windows 用のアプリ EXE 1 つ）を作る。
 
-    python3 build_app.py
+    python3 build_app.py          # ふだん（画面を直したとき）。EXE は作り直さない
+    python3 build_app.py --exe    # app/ の中身（起動アプリ）を直したときだけ。EXE も作り直す
 
 1. A3見開き作成ツール.html（編集用。pdf-lib と pdf.js を cdnjs から読み込む）の部品の読み込みを、
    vendor/ に置いたファイルの中身に置き換えて、app/tool.html（外部の部品がいらない 1 つの HTML）を作る
-2. app/ の起動アプリ（.NET Framework 4.8 + WebView2）をビルドする。ツール本体と WebView2 の DLL は EXE の中に入る
-3. dist/ に A3見開き作成ツール.html（ブラウザ版。部品入りでインターネットがなくても動く）・
-   A3見開き作成ツール.exe と、その 2 つを入れた A3MihirakiTool.zip を作る。
+2. EXE は app/exe/ に置いてあるものを使う。--exe のときだけ、app/ の起動アプリ（.NET Framework 4.8 + WebView2）を
+   ビルドして置き換える。EXE はツール本体を中に持たず、同じフォルダの HTML を読むので、画面を直しても EXE は同じまま
+   （作り直すたびに指紋が変わって、ウイルス対策ソフトに止められるのを防ぐ）
+3. dist/ に A3見開き作成ツール.html（ブラウザ版。アプリ版の画面にもなる）・A3見開き作成ツール.exe と、
+   その 2 つを入れた A3MihirakiTool.zip を作る。
    GitHub のリリースには日本語のファイル名を置けないので、配るのは ZIP（名前は英数字）にする
 4. 公開ページ（GitHub Pages）用に、部品入りの HTML を index.html としてコピーする
    （外部のサイトから部品を読まないので、会社でそのサイトが止められても開ける）
 """
+import hashlib
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE / 'A3見開き作成ツール.html'
 TOOL = HERE / 'app' / 'tool.html'
-EXE = HERE / 'app' / 'bin' / 'Release' / 'net48' / 'A3MihirakiTool.exe'
+BUILT = HERE / 'app' / 'bin' / 'Release' / 'net48' / 'A3MihirakiTool.exe'
+EXE = HERE / 'app' / 'exe' / 'A3見開き作成ツール.exe'   # 配る EXE（git に入れて、同じものを使い続ける）
 DIST = HERE / 'dist'
 APP_NAME = 'A3見開き作成ツール.exe'
 HTML_NAME = 'A3見開き作成ツール.html'
@@ -61,9 +67,15 @@ if 'cdnjs.cloudflare.com' in html or 'cdn.jsdelivr.net' in html:
 TOOL.write_text(html, encoding='utf-8')
 print(f'app/tool.html を作りました（{TOOL.stat().st_size // 1024} KB）')
 
-# 2. アプリ
-print('> dotnet build -c Release')
-subprocess.run(['dotnet', 'build', '-c', 'Release', '--nologo'], cwd=HERE / 'app', check=True)
+# 2. アプリ（--exe のときだけ作り直す）
+if '--exe' in sys.argv or not EXE.exists():
+    print('> dotnet build -c Release')
+    subprocess.run(['dotnet', 'build', '-c', 'Release', '--nologo'], cwd=HERE / 'app', check=True)
+    EXE.parent.mkdir(exist_ok=True)
+    shutil.copy2(BUILT, EXE)
+    print('EXE を作り直しました。指紋が変わるので、システム担当への依頼文の SHA-256 も直してください')
+else:
+    print('EXE は app/exe/ のものをそのまま使います（作り直すときは --exe）')
 
 # 3. 配るもの
 if DIST.exists():
@@ -82,4 +94,5 @@ with zipfile.ZipFile(DIST / ZIP_NAME, 'w') as z:
 shutil.copy2(TOOL, HERE / 'index.html')
 print('index.html（公開ページ）を作りました')
 for f in sorted(DIST.iterdir()):
-    print(f'dist/{f.name} を作りました（{f.stat().st_size // 1024} KB）')
+    sha = hashlib.sha256(f.read_bytes()).hexdigest()
+    print(f'dist/{f.name} を作りました（{f.stat().st_size // 1024} KB）  SHA-256 {sha}')

@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- 会社のパソコンに最初から入っている .NET Framework 4.8 で動く、ツールの起動アプリ。
-       Edge の部品（WebView2）を使うためのファイルは EXE の中に入れる。ツール本体（A3見開き作成ツール.html）は入れず、
-       EXE と同じフォルダに置いたものを読む（画面を直しても EXE が変わらないように。ウイルス対策ソフトの登録が 1 回で済む）。
+       EXE の中には自分で作ったプログラムだけを入れ、ほかのファイルは入れない（ふつうのアプリと同じ置き方）。
+       ツール本体（A3見開き作成ツール.html）と Edge の部品（WebView2 の DLL 3 つ。Microsoft の署名付き）は、
+       EXE と同じフォルダに置いたものを使う（画面を直しても EXE が変わらないように。部品を EXE から書き出す動きもしない）。
        EXE を作り直すのは、このフォルダ（app/）の中身を変えたときだけ。
        DocuWorks の部品（xdwapi.dll）は 32 ビットなので、アプリも 32 ビット（x86）で動かす。 -->
   <PropertyGroup>
@@ -19,7 +20,7 @@
     <Description>報告書の資料（PDF・Word・DocuWorks）を A3 横の見開き PDF にまとめるツール</Description>
     <Authors>yamamotowt08</Authors>
     <Copyright>(c) 2026 yamamotowt08  https://github.com/yamamotowt08/a3-mihiraki-tool</Copyright>
-    <Version>2.0.0</Version>
+    <Version>2.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <WebView2Version>1.0.4314.35</WebView2Version>
   </PropertyGroup>
@@ -29,16 +30,6 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <!-- Word を動かすところ（dynamic）で使う -->
     <Reference Include="Microsoft.CSharp" />
-  </ItemGroup>
-
-  <!-- EXE の中に入れるファイル -->
-  <PropertyGroup>
-    <WebView2Pkg>$(NuGetPackageRoot)microsoft.web.webview2/$(WebView2Version)/</WebView2Pkg>
-  </PropertyGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="$(WebView2Pkg)lib/net462/Microsoft.Web.WebView2.Core.dll" LogicalName="lib.Microsoft.Web.WebView2.Core.dll" />
-    <EmbeddedResource Include="$(WebView2Pkg)lib/net462/Microsoft.Web.WebView2.WinForms.dll" LogicalName="lib.Microsoft.Web.WebView2.WinForms.dll" />
-    <EmbeddedResource Include="$(WebView2Pkg)runtimes/win-x86/native/WebView2Loader.dll" LogicalName="native.x86.WebView2Loader.dll" />
   </ItemGroup>
 
 </Project>

@@ -6,3 +6,5 @@ app/obj/
 app/tool.html
 dist/
 アプリ版/
+# 配る EXE と Edge の部品は git に入れる（同じものを使い続ける）
+!app/exe/*

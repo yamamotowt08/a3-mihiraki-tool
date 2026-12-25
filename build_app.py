@@ -6,11 +6,12 @@
 
 1. A3見開き作成ツール.html（編集用。pdf-lib と pdf.js を cdnjs から読み込む）の部品の読み込みを、
    vendor/ に置いたファイルの中身に置き換えて、app/tool.html（外部の部品がいらない 1 つの HTML）を作る
-2. EXE は app/exe/ に置いてあるものを使う。--exe のときだけ、app/ の起動アプリ（.NET Framework 4.8 + WebView2）を
-   ビルドして置き換える。EXE はツール本体を中に持たず、同じフォルダの HTML を読むので、画面を直しても EXE は同じまま
+2. EXE と Edge の部品（WebView2 の DLL 3 つ）は app/exe/ に置いてあるものを使う。--exe のときだけ、
+   app/ の起動アプリ（.NET Framework 4.8 + WebView2）をビルドして置き換える。
+   EXE はツール本体も部品も中に持たず、同じフォルダのものを読むので、画面を直しても EXE は同じまま
    （作り直すたびに指紋が変わって、ウイルス対策ソフトに止められるのを防ぐ）
-3. dist/ に A3見開き作成ツール.html（ブラウザ版。アプリ版の画面にもなる）・A3見開き作成ツール.exe と、
-   その 2 つを入れた A3MihirakiTool.zip を作る。
+3. dist/ に A3見開き作成ツール.html（ブラウザ版。アプリ版の画面にもなる）・A3見開き作成ツール.exe・部品の DLL と、
+   それを全部入れた A3MihirakiTool.zip を作る。
    GitHub のリリースには日本語のファイル名を置けないので、配るのは ZIP（名前は英数字）にする
 4. 公開ページ（GitHub Pages）用に、部品入りの HTML を index.html としてコピーする
    （外部のサイトから部品を読まないので、会社でそのサイトが止められても開ける）
@@ -25,8 +26,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = HERE / 'A3見開き作成ツール.html'
 TOOL = HERE / 'app' / 'tool.html'
-BUILT = HERE / 'app' / 'bin' / 'Release' / 'net48' / 'A3MihirakiTool.exe'
-EXE = HERE / 'app' / 'exe' / 'A3見開き作成ツール.exe'   # 配る EXE（git に入れて、同じものを使い続ける）
+BUILT = HERE / 'app' / 'bin' / 'Release' / 'net48'
+EXE_DIR = HERE / 'app' / 'exe'                        # 配る EXE と部品（git に入れて、同じものを使い続ける）
+EXE = EXE_DIR / 'A3見開き作成ツール.exe'
+# Edge の部品（Microsoft の署名付き）：ビルドしてできた場所 → 配るときの名前
+PARTS = {'Microsoft.Web.WebView2.Core.dll': 'Microsoft.Web.WebView2.Core.dll',
+         'Microsoft.Web.WebView2.WinForms.dll': 'Microsoft.Web.WebView2.WinForms.dll',
+         'runtimes/win-x86/native/WebView2Loader.dll': 'WebView2Loader.dll'}
 DIST = HERE / 'dist'
 APP_NAME = 'A3見開き作成ツール.exe'
 HTML_NAME = 'A3見開き作成ツール.html'
@@ -68,11 +74,13 @@ TOOL.write_text(html, encoding='utf-8')
 print(f'app/tool.html を作りました（{TOOL.stat().st_size // 1024} KB）')
 
 # 2. アプリ（--exe のときだけ作り直す）
-if '--exe' in sys.argv or not EXE.exists():
+if '--exe' in sys.argv or not all((EXE_DIR / n).exists() for n in [EXE.name, *PARTS.values()]):
     print('> dotnet build -c Release')
     subprocess.run(['dotnet', 'build', '-c', 'Release', '--nologo'], cwd=HERE / 'app', check=True)
-    EXE.parent.mkdir(exist_ok=True)
-    shutil.copy2(BUILT, EXE)
+    EXE_DIR.mkdir(exist_ok=True)
+    shutil.copy2(BUILT / 'A3MihirakiTool.exe', EXE)
+    for src, name in PARTS.items():
+        shutil.copy2(BUILT / src, EXE_DIR / name)
     print('EXE を作り直しました。指紋が変わるので、システム担当への依頼文の SHA-256 も直してください')
 else:
     print('EXE は app/exe/ のものをそのまま使います（作り直すときは --exe）')
@@ -81,7 +89,7 @@ else:
 if DIST.exists():
     shutil.rmtree(DIST)
 DIST.mkdir()
-files = [(TOOL, HTML_NAME), (EXE, APP_NAME)]
+files = [(TOOL, HTML_NAME), (EXE, APP_NAME)] + [(EXE_DIR / name, name) for name in PARTS.values()]
 for src, name in files:
     shutil.copy2(src, DIST / name)
 with zipfile.ZipFile(DIST / ZIP_NAME, 'w') as z:

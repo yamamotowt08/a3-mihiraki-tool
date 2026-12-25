@@ -21,56 +21,36 @@ namespace A3MihirakiTool
         // 作業用のフォルダは各自のパソコンに作る（共有フォルダに書き込まないように）
         internal static readonly string LocalDir =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "A3MihirakiTool");
-        internal static string LibDir;
-        // ツール本体（画面の HTML）は EXE の中に入れず、EXE と同じフォルダに置く。
-        // 画面を直しても EXE は変わらないので、ウイルス対策ソフトに一度登録してもらえば、そのまま使い続けられる
+        // EXE は自分で作ったプログラムだけにして、ほかのファイルは中に入れない。
+        // ・ツール本体（画面の HTML）：画面を直しても EXE が変わらないように
+        // ・Edge の部品（WebView2 の DLL 3 つ。Microsoft の署名付き）：ふつうのアプリと同じく、EXE と同じフォルダに置いてそのまま使う
+        //   （前は EXE の中に入れて、起動のたびに作業用のフォルダへ書き出して読み込んでいた。ウイルス対策ソフトに怪しまれやすい動き）
+        static readonly string BaseDir = AppDomain.CurrentDomain.BaseDirectory;
         internal const string ToolName = "A3見開き作成ツール.html";
-        internal static readonly string ToolPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ToolName);
+        internal static readonly string ToolPath = Path.Combine(BaseDir, ToolName);
+        static readonly string[] Needed = { ToolName, "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" };
 
         [STAThread]
         static void Main()
         {
-            if (!File.Exists(ToolPath))
-            {
-                Log("ツール本体がない: " + ToolPath);
-                ShowNoTool(null);
-                return;
-            }
-            try { LibDir = Retry(ExtractLibraries); }
-            catch (Exception ex)
-            {
-                Log("起動の準備に失敗: " + ex);
-                OfferBrowser(null, "起動の準備ができませんでした（" + ex.Message + "）。");
-                return;
-            }
-            // EXE の横に WebView2 の DLL がないときは、取り出した DLL を使う
-            AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
-            {
-                string path = Path.Combine(LibDir, new AssemblyName(e.Name).Name + ".dll");
-                return File.Exists(path) ? Assembly.LoadFrom(path) : null;
-            };
+            foreach (string name in Needed)
+                if (!File.Exists(Path.Combine(BaseDir, name)))
+                {
+                    Log("ファイルがない: " + Path.Combine(BaseDir, name));
+                    ShowMissing(null, name);
+                    return;
+                }
             Run();
         }
 
-        // WebView2 の型を使うのは、DLL の読み込み先を決めたあと（このメソッドの中）から
+        // WebView2 の型を使うのは、DLL があるのを確かめたあと（このメソッドの中）から
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void Run()
         {
-            CoreWebView2Environment.SetLoaderDllFolderPath(LibDir);
+            CoreWebView2Environment.SetLoaderDllFolderPath(BaseDir); // EXE と同じフォルダの WebView2Loader.dll を使う
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
-        }
-
-        // EXE の中に入れてある WebView2 の DLL を、作業用のフォルダに取り出す（版ごとのフォルダ）
-        static string ExtractLibraries()
-        {
-            string dir = Path.Combine(LocalDir, "lib", Assembly.GetExecutingAssembly().GetName().Version + "-x86");
-            Directory.CreateDirectory(dir);
-            ExtractResource("lib.Microsoft.Web.WebView2.Core.dll", Path.Combine(dir, "Microsoft.Web.WebView2.Core.dll"));
-            ExtractResource("lib.Microsoft.Web.WebView2.WinForms.dll", Path.Combine(dir, "Microsoft.Web.WebView2.WinForms.dll"));
-            ExtractResource("native.x86.WebView2Loader.dll", Path.Combine(dir, "WebView2Loader.dll"));
-            return dir;
         }
 
         // 何が起きたかを、各自のパソコンの記録ファイル（%LOCALAPPDATA%\A3MihirakiTool\log.txt）に残す
@@ -101,10 +81,10 @@ namespace A3MihirakiTool
             }
         }
 
-        internal static void ShowNoTool(IWin32Window owner)
+        internal static void ShowMissing(IWin32Window owner, string name)
         {
-            MessageBox.Show(owner, "EXE と同じフォルダに「" + ToolName + "」がありません。\n\n" +
-                "ZIP の中の 2 つのファイル（A3見開き作成ツール.exe と " + ToolName + "）を、同じフォルダに置いてください。\n" +
+            MessageBox.Show(owner, "EXE と同じフォルダに「" + name + "」がありません。\n\n" +
+                "ZIP の中のファイル（" + (Needed.Length + 1) + " つ）を全部、同じフォルダに置いてください。\n" +
                 "（ZIP を開いたまま EXE をダブルクリックしたときも、こうなります。先に ZIP を展開してください）",
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -115,33 +95,13 @@ namespace A3MihirakiTool
             if (MessageBox.Show(owner, why + "\n\nかわりに、ブラウザ（Edge など）でツールを開きますか？\n" +
                     "（ブラウザで入れられるのは PDF だけです。Word は F12 →「ファイルの種類」で PDF を選んで保存してから入れてください）",
                     Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-            if (!File.Exists(ToolPath)) { ShowNoTool(owner); return; }
+            if (!File.Exists(ToolPath)) { ShowMissing(owner, ToolName); return; }
             try { Process.Start(new ProcessStartInfo(ToolPath) { UseShellExecute = true }); }
             catch (Exception ex)
             {
                 Log("ブラウザで開けなかった: " + ex);
                 MessageBox.Show(owner, "ブラウザでも開けませんでした。EXE と同じフォルダにある「" + ToolName + "」をダブルクリックで開いてください。",
                     Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        internal static void ExtractResource(string name, string path)
-        {
-            using (Stream src = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
-            {
-                if (src == null) throw new FileNotFoundException("アプリの中に " + name + " が見つかりません。");
-                if (File.Exists(path) && new FileInfo(path).Length == src.Length) return; // 取り出し済み
-                string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                using (Stream dst = File.Create(tmp)) src.CopyTo(dst);
-                try
-                {
-                    if (File.Exists(path)) File.Delete(path);
-                    File.Move(tmp, path);
-                }
-                catch (IOException) when (File.Exists(path))
-                {
-                    File.Delete(tmp); // ほかに起動中のアプリが使っているときは、そのファイルをそのまま使う
-                }
             }
         }
     }
@@ -178,7 +138,7 @@ namespace A3MihirakiTool
                 // ツール本体（EXE と同じフォルダの HTML）を作業用のフォルダに写して開く。毎回写し直して、いま置いてある版を使う
                 // （同じ人がもう 1 つ開いていて上書きできないときは、前に写したものをそのまま使う）
                 string target = Path.Combine(appDir, ToolName);
-                if (!File.Exists(Program.ToolPath)) { Hide(); Program.ShowNoTool(null); Close(); return; }
+                if (!File.Exists(Program.ToolPath)) { Hide(); Program.ShowMissing(null, ToolName); Close(); return; }
                 try { Program.Retry(() => { File.Copy(Program.ToolPath, target, true); return true; }); }
                 catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && File.Exists(target))
                 {
